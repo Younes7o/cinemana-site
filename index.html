@@ -2,6 +2,9 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<script>try{if(top!==self)top.location=self.location}catch(e){document.documentElement.style.display="none"}</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="manifest.webmanifest">
@@ -94,6 +97,7 @@ nav.bottom button .ic{width:24px;height:24px}nav.bottom button.on{background:#00
 .det .top{display:flex;gap:18px;flex-wrap:wrap}
 .det .pp{width:150px;aspect-ratio:2/3;border-radius:18px;background:center/cover;border:1px solid var(--line)}
 .det h1{margin:0 0 8px;font-size:clamp(24px,4vw,36px)}
+.nxt{white-space:pre-line;margin:10px 0 12px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.18);font-size:13px;line-height:1.8;color:#e6e6e6}.nxt b{display:block;color:#fff;font-size:12px;opacity:.75;margin-bottom:2px}
 .tags{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.tags span{background:#ffffff14;border:1px solid var(--line);border-radius:14px;padding:3px 12px;font-size:12.5px}
 .cast{display:flex;gap:12px;overflow-x:auto;padding:6px 0}.cast div{flex:none;width:76px;text-align:center;font-size:11.5px;color:var(--mut)}
 .cast i{display:block;width:64px;height:64px;border-radius:50%;margin:0 auto 5px;background:var(--card2) center/cover;border:1px solid var(--line)}
@@ -178,7 +182,8 @@ const CONFIG = {
   KEY: ['CMX-', 'change-', 'this-', 'secret-', '2026'].join(''),   // نفس عبارة التشفير في لوحة التحكم والتطبيق (Secrets.java)
   API_URL: 'https://plikunr.infinityfreeapp.com/cmxapi.php',   // رابط عدّاد المشاهدات
   SECURE_URL: '',   // رابط الوسيط الآمن (Cloudflare Worker من cmx-secure-worker.js). إن وُضع: الرابط الحقيقي لا يصل للمتصفح أبداً ويمكن حذف KEY أعلاه
-  PROXY_URL: ''   // اختياري: رابط Cloudflare Worker لمصادر تمنع التشغيل من المتصفح (انظر cors-proxy-worker.js)
+  PROXY_URL: 'https://still-mouse-4f73.yusf-dara1000.workers.dev',   // وسيط Cloudflare لمصادر تمنع التشغيل من المتصفح أو تعمل بـ http
+  PROXY_PARAM: 'url'   // اسم متغير الرابط في الوسيط: ?url=...
 };
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -284,10 +289,13 @@ async function loadData() {
   let j;
   try { j = await (await fetch(CONFIG.DATA_URL + '?t=' + Date.now(), { cache: 'no-store' })).json(); }
   catch (e) { try { j = await (await fetch('data.json?t=' + Date.now(), { cache: 'no-store' })).json(); } catch (e2) { throw new Error('تعذّر تحميل البيانات'); } }
+  const U2 = CONFIG.DATA_URL.replace(/\.json(\?.*)?$/, '2.json$1');
+  // الملف الاحتياطي data2.json (يُعلن عنه x2=1 داخل الملف الأول)
+  if (j && j.x2) { try { const j2 = await (await fetch(U2 + '?t=' + Date.now(), { cache: 'no-store' })).json(); const ids = new Set((j2.series || []).map(x => x.id)); j.series = (j.series || []).filter(x => !ids.has(x.id)).concat(j2.series || []); } catch (e) { /* نكمل بالملف الأول */ } }
   const series = (j.series || []).filter(s => !s.h).map(s => ({
     id: s.id, t: s.t || '', ot: s.ot || '', lg: (s.lg || '').toLowerCase(), cn: (s.cn || '').toUpperCase(), p: s.p || '', b: s.b || '', o: s.o || '', r: parseFloat(s.r) || 0, y: s.y || '', g: s.g || [],
-    movie: s.k === 'movie', c: s.c, f: !!s.f, cast: s.cast || [],
-    eps: (s.eps || []).filter(e => !e.h).map(e => ({ id: e.id, s: e.s || 1, n: e.n || 1, t: e.t || '', st: e.st || '', raw: e.e || e.u || '', sub: e.sub || [], ref: e.ref || '', q: (e.q || []).map(x => ({ h: +x.h || 0, raw: x.e || x.u || '' })).filter(x => x.h && x.raw).sort((a, b) => b.h - a.h) }))
+    nx: s.nx || null, movie: s.k === 'movie', c: s.c, f: !!s.f, cast: s.cast || [],
+    eps: (s.eps || []).filter(e => !e.h && (e.e || e.u)).map(e => ({ id: e.id, s: e.s || 1, n: e.n || 1, t: e.t || '', st: e.st || '', raw: e.e || e.u || '', sub: e.sub || [], ref: e.ref || '', q: (e.q || []).map(x => ({ h: +x.h || 0, raw: x.e || x.u || '' })).filter(x => x.h && x.raw).sort((a, b) => b.h - a.h) }))
       .sort((a, b) => a.s - b.s || a.n - b.n)
   })).filter(s => s.eps.length).sort((a, b) => b.id - a.id);
   series.forEach(s => { s.grp = classify(s); });
@@ -390,14 +398,32 @@ function groupBars() {
 /* ═══════════ التفاصيل ═══════════ */
 let curSeries, curSeason = null;
 let locked = false, ulT, wmT, resz = store.get('cmx_resz', 0);
+
+/* موعد الحلقة القادمة (الوقت المُدخل في اللوحة بتوقيت بغداد، ويُعرض بتوقيت جهاز المشاهد) */
+function nextLabel(nx) {
+  if (!nx || !nx.d) return '';
+  const tm = nx.t || '', at = Date.parse(nx.d + 'T' + (tm || '23:59') + ':00+03:00');
+  if (!at || at < Date.now()) return '';
+  const D = new Date(at);
+  let out = (+nx.n > 0 ? 'الحلقة ' + nx.n + ' • ' : '') + D.toLocaleDateString('ar', { weekday: 'long', day: 'numeric', month: 'long' });
+  if (tm) {
+    const f = { hour: 'numeric', minute: '2-digit' };
+    out += ' • ' + D.toLocaleTimeString('ar', f) + ' بتوقيتك';
+    if (-D.getTimezoneOffset() !== 180) out += '\n(' + D.toLocaleTimeString('ar', Object.assign({ timeZone: 'Asia/Baghdad' }, f)) + ' بتوقيت بغداد)';
+    const diff = at - Date.now();
+    if (diff < 864e5) out += '\nبعد ' + (diff >= 36e5 ? Math.floor(diff / 36e5) + ' ساعة' : Math.max(1, Math.floor(diff / 6e4)) + ' دقيقة');
+  }
+  return out;
+}
 function openDetail(id) {
-  const s = byId(id); if (!s) return; curSeries = s;
+  const s = byId(id); if (!s) return; curSeries = s; const nl = s.movie ? '' : nextLabel(s.nx);
   const seasons = [...new Set(s.eps.map(e => e.s))]; curSeason = seasons[0];
   const fav = S.favs.includes(s.id), v = S.views[s.id];
   $('#detail').innerHTML = `<button class="x" data-close="detail">${ic('close')}</button><div class="det-bg" style="background-image:url('${esc(s.b || s.p)}')"></div>
   <div class="det"><div class="top"><div class="pp" style="background-image:url('${esc(s.p || s.b)}')"></div><div style="flex:1;min-width:220px">
     <h1>${esc(s.t)}</h1><div class="meta">${s.r > 0 ? `<span class="rate">${ic('star')} ${s.r.toFixed(1)}</span>` : ''}<span>${s.movie ? 'فيلم' : s.eps.length + ' حلقة'}</span>${s.y ? `<span>${esc(s.y)}</span>` : ''}${v ? `<span>${ic('eye')} ${compact(v)} مشاهدة</span>` : ''}</div>
     <div class="tags">${(s.g || []).map(g => `<span>${esc(g)}</span>`).join('')}</div>
+    ${nl ? `<div class="nxt"><b>الحلقة القادمة</b>${esc(nl)}</div>` : ''}
     <button class="btn" data-play="${s.id}">▶ ${s.movie ? 'شاهد الفيلم' : (S.prog[s.id] ? 'تابع المشاهدة' : 'شاهد الآن')}</button>
     <button class="btn g" data-fav="${s.id}">${fav ? ic('heart') + ' في المفضلة' : ic('heartO') + ' أضف للمفضلة'}</button></div></div>
   ${s.o ? `<h3 class="sec">القصة</h3><p style="line-height:1.9;color:#cfe3e7">${esc(s.o)}</p>` : ''}
@@ -432,6 +458,8 @@ async function play(sid, epId) {
   cur = { s, e };
   let url; try { url = await reveal(e.raw); } catch (err) { return toast('تعذّر فك تشفير الرابط'); }
   if (CONFIG.API_URL) { try { fetch(CONFIG.API_URL + '?i=1&a=view&d=' + (S.did || 'web-' + store.get('cmx_did', 'x')) + '&s=' + s.id); } catch (er) {} }
+  // الصيغة M3U:  الرابط|Referer=...&User-Agent=...  → نفصل الرابط ونأخذ الـ Referer للمسار البديل
+  { const bar = url.indexOf('|'); if (bar > 0) { const m = url.slice(bar + 1).match(/(?:^|&)referr?er=([^&]+)/i); if (m && !e.ref) e = Object.assign({}, e, { ref: m[1] }); url = url.slice(0, bar).trim(); } }
   const P = $('#player');
   const btn = (id, icn, extra = '') => `<button class="pb ${extra}" id="${id}">${ic(icn)}</button>`;
   P.innerHTML = `<video id="v" playsinline webkit-playsinline preload="auto" controlsList="nodownload noremoteplayback" disableRemotePlayback oncontextmenu="return false"></video>
@@ -449,12 +477,15 @@ async function play(sid, epId) {
   const isHls = url.split('?')[0].toLowerCase().endsWith('.m3u8');
   const nativeHls = !!vid.canPlayType('application/vnd.apple.mpegurl');
   let netErr = 0;
+  const viaP = u => (u.startsWith(CONFIG.PROXY_URL) ? u : CONFIG.PROXY_URL + (CONFIG.PROXY_URL.includes('?') ? '&' : '?') + (CONFIG.PROXY_PARAM || 'u') + '=' + encodeURIComponent(u));
+  let vTried = false;
   const failMsg = () => toast('هذا المصدر يمنع التشغيل من المتصفح — يعمل من التطبيق');
   const toNative = () => { if (hls) { hls.destroy(); hls = null; } if (nativeHls) { vid.src = url; vid.play().catch(() => {}); return true; } return false; };
   const startHls = viaProxy => {
+    if (!viaProxy && CONFIG.PROXY_URL && /^http:/i.test(url)) viaProxy = true;   // الصفحة https لا تقبل روابط http مباشرة (Mixed Content)
     if (hls) { hls.destroy(); hls = null; } netErr = 0;
     const cfg = { enableWorker: true, maxBufferLength: 40, manifestLoadingMaxRetry: 1, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3 };
-    if (viaProxy) cfg.xhrSetup = (xhr, u) => { xhr.open('GET', CONFIG.PROXY_URL + (CONFIG.PROXY_URL.includes('?') ? '&' : '?') + 'u=' + encodeURIComponent(u) + (e.ref ? '&r=' + encodeURIComponent(e.ref) : ''), true); };
+    if (viaProxy) cfg.xhrSetup = (xhr, u) => { xhr.open('GET', viaP(u), true); };
     hls = new Hls(cfg); hls.loadSource(url); hls.attachMedia(vid);
     hls.on(Hls.Events.MANIFEST_PARSED, () => { const n = hls.levels.length; $('#pqt').textContent = n > 1 ? 'تلقائي · ' + n : 'الجودة'; });
     hls.on(Hls.Events.ERROR, (_, d) => {
@@ -488,7 +519,11 @@ async function play(sid, epId) {
   });
   vid.addEventListener('progress', () => { try { const bf = vid.buffered; if (bf.length && vid.duration) $('#sbf').style.width = (bf.end(bf.length - 1) / vid.duration * 100) + '%'; } catch (er) {} });
   vid.addEventListener('ended', () => step(1));
-  vid.addEventListener('error', () => { if (!hls) toast('تعذّر تشغيل هذا الفيديو — قد يمنعه المصدر خارج التطبيق'); });
+  vid.addEventListener('error', () => {
+    if (hls) return;
+    if (!vTried && CONFIG.PROXY_URL && vid.src && !vid.src.startsWith(CONFIG.PROXY_URL) && url !== DECOY) { vTried = true; toast('نجرّب مساراً بديلاً…'); vid.src = viaP(url); vid.play().catch(() => {}); return; }
+    toast('تعذّر تشغيل هذا الفيديو — المصدر يمنعه خارج التطبيق. جرّب من التطبيق');
+  });
   seek.addEventListener('input', () => { seeking = true; $('#spg').style.width = (seek.value / 10) + '%'; $('#tpos').textContent = fmt(seek.value / 1000 * vid.duration); });
   seek.addEventListener('change', () => { if (isFinite(vid.duration)) vid.currentTime = seek.value / 1000 * vid.duration; seeking = false; show(); });
   const jump = d => { vid.currentTime = Math.max(0, Math.min(vid.duration || 1e9, vid.currentTime + d)); show(); };
