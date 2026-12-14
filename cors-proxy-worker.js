@@ -12,9 +12,10 @@ export default {
     const origin = req.headers.get('Origin') || '';
     const cors = { 'Access-Control-Allow-Origin': ALLOWED_ORIGIN, 'Access-Control-Allow-Headers': 'Range', 'Access-Control-Expose-Headers': 'Content-Length,Content-Range' };
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    if (origin !== ALLOWED_ORIGIN) return new Response('forbidden', { status: 403 });
+    const rf = req.headers.get('Referer') || '';      // عنصر <video> لا يرسل Origin، فنقبل Referer موقعك أيضاً
+    if (origin !== ALLOWED_ORIGIN && !rf.startsWith(ALLOWED_ORIGIN + '/')) return new Response('forbidden', { status: 403 });
     const u = new URL(req.url);
-    const target = u.searchParams.get('u');
+    const target = u.searchParams.get('u') || u.searchParams.get('url');   // يقبل الاسمين كي يتوافق مع أي إعداد بالموقع
     if (!target || !/^https?:\/\//i.test(target)) return new Response('bad request', { status: 400 });
     const h = new Headers();
     const range = req.headers.get('Range'); if (range) h.set('Range', range);

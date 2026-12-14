@@ -20,6 +20,25 @@
 <script>
 /* حماية: منع تضمين الموقع داخل إطار موقع آخر */
 if (window.top !== window.self) { try { window.top.location = window.self.location; } catch (e) {} document.documentElement.style.display = 'none'; }
+/* حماية: منع الاستنساخ على نطاق آخر (عدّل ALLOWED_HOSTS بأعلى CONFIG بملف index.html لتفعيلها) */
+window.__cmxHostLock = function (hosts) {
+  try {
+    if (!hosts || !hosts.length) return;
+    const h = location.hostname.toLowerCase();
+    if (!hosts.some(a => h === a || h.endsWith('.' + a) || h === 'localhost' || h === '127.0.0.1')) {
+      document.documentElement.style.display = 'none';
+      document.title = 'غير متاح';
+    }
+  } catch (e) {}
+};
+/* حماية خفيفة: تعطيل بعض اختصارات فحص الكود (لا تمنع مستخدماً مصمّماً، لكنها تمنع النسخ العرضي) */
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'f12') return e.preventDefault();
+  if ((e.ctrlKey || e.metaKey) && (k === 'u' || k === 's')) return e.preventDefault();
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === 'i' || k === 'j' || k === 'c')) return e.preventDefault();
+});
 </script>
 <title>سينمانا ماكس</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.13/hls.min.js"></script>
@@ -177,13 +196,16 @@ nav.bottom button .ic{width:24px;height:24px}nav.bottom button.on{background:#00
 <script>
 'use strict';
 /* ═══════════ الإعدادات — عدّل هنا فقط ═══════════ */
+/* عدّل هذا السطر لحماية الموقع من الاستنساخ على نطاق آخر: مثال ['username.github.io','mysite.com'] — اتركها [] لتعطيل الفحص */
+window.__cmxHostLock(['younes7o.github.io']);
 const CONFIG = {
   DATA_URL: 'https://raw.githubusercontent.com/Younes7o/cinemana-data/main/data.json', // نفس ملف التطبيق
   KEY: ['CMX-', 'change-', 'this-', 'secret-', '2026'].join(''),   // نفس عبارة التشفير في لوحة التحكم والتطبيق (Secrets.java)
   API_URL: 'https://plikunr.infinityfreeapp.com/cmxapi.php',   // رابط عدّاد المشاهدات
   SECURE_URL: '',   // رابط الوسيط الآمن (Cloudflare Worker من cmx-secure-worker.js). إن وُضع: الرابط الحقيقي لا يصل للمتصفح أبداً ويمكن حذف KEY أعلاه
   PROXY_URL: 'https://still-mouse-4f73.yusf-dara1000.workers.dev',   // وسيط Cloudflare لمصادر تمنع التشغيل من المتصفح أو تعمل بـ http
-  PROXY_PARAM: 'url'   // اسم متغير الرابط في الوسيط: ?url=...
+  PROXY_PARAM: 'u',   // اسم متغير الرابط في الوسيط (طابِق كود الـ Worker بالضبط: ?u=...)
+  ALLOWED_HOSTS: []   // حماية الاستنساخ: ضع نطاق موقعك هنا مثل ['username.github.io'] لمنع تشغيله من نطاق آخر. اتركها فارغة لتعطيل هذا الفحص
 };
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -226,7 +248,7 @@ function markSus() {
   try { const v = document.getElementById('v'); if (v && !v.paused) { if (hls) { hls.destroy(); hls = null; } const sec = v.currentTime; if (DECOY.endsWith('.m3u8') && window.Hls && Hls.isSupported()) { hls = new Hls(); hls.loadSource(DECOY); hls.attachMedia(v); } else v.loop = true; v.src = DECOY; v.play().catch(() => {}); } } catch (e) {}
 }
 try {
-  if (navigator.webdriver || /HeadlessChrome|PhantomJS|Puppeteer|Playwright|Selenium|curl|python|wget|scrapy|httpclient/i.test(navigator.userAgent) || (window.top !== window.self) || (navigator.languages && !navigator.languages.length)) SUS = true;
+  if (navigator.webdriver || /HeadlessChrome|PhantomJS|Puppeteer|Playwright|Selenium|curl|python-requests|wget|scrapy|httpclient|axios|node-fetch|go-http-client|libwww|aiohttp/i.test(navigator.userAgent) || (window.top !== window.self) || (navigator.languages && !navigator.languages.length) || (window.outerWidth === 0 || window.outerHeight === 0)) SUS = true;   // ملاحظة: فحوصات UA/الأبعاد سهلة التحايل لمستخدم خبير؛ هدفها سحب آلي بسيط فقط، وليست حماية مطلقة
 } catch (e) {}
 async function reveal(u) {
   if (SUS) return u ? DECOY : '';
@@ -477,7 +499,9 @@ async function play(sid, epId) {
   const isHls = url.split('?')[0].toLowerCase().endsWith('.m3u8');
   const nativeHls = !!vid.canPlayType('application/vnd.apple.mpegurl');
   let netErr = 0;
-  const viaP = u => (u.startsWith(CONFIG.PROXY_URL) ? u : CONFIG.PROXY_URL + (CONFIG.PROXY_URL.includes('?') ? '&' : '?') + (CONFIG.PROXY_PARAM || 'u') + '=' + encodeURIComponent(u));
+  // أي حلقة فيها Referer محفوظ من اللوحة لازم تمر عبر الوسيط (المتصفح يمنع تعديل ترويسة Referer يدوياً)
+  const viaP = (u, ref) => { if (u.startsWith(CONFIG.PROXY_URL)) return u; let q = (CONFIG.PROXY_PARAM || 'u') + '=' + encodeURIComponent(u); if (ref) q += '&r=' + encodeURIComponent(ref); return CONFIG.PROXY_URL + (CONFIG.PROXY_URL.includes('?') ? '&' : '?') + q; };
+  const needsRef = !!(e.ref && CONFIG.PROXY_URL);
   let vTried = false;
   const failMsg = () => toast('هذا المصدر يمنع التشغيل من المتصفح — يعمل من التطبيق');
   const toNative = () => { if (hls) { hls.destroy(); hls = null; } if (nativeHls) { vid.src = url; vid.play().catch(() => {}); return true; } return false; };
@@ -485,7 +509,7 @@ async function play(sid, epId) {
     if (!viaProxy && CONFIG.PROXY_URL && /^http:/i.test(url)) viaProxy = true;   // الصفحة https لا تقبل روابط http مباشرة (Mixed Content)
     if (hls) { hls.destroy(); hls = null; } netErr = 0;
     const cfg = { enableWorker: true, maxBufferLength: 40, manifestLoadingMaxRetry: 1, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3 };
-    if (viaProxy) cfg.xhrSetup = (xhr, u) => { xhr.open('GET', viaP(u), true); };
+    if (viaProxy) cfg.xhrSetup = (xhr, u) => { xhr.open('GET', viaP(u, cur.e && cur.e.ref), true); };
     hls = new Hls(cfg); hls.loadSource(url); hls.attachMedia(vid);
     hls.on(Hls.Events.MANIFEST_PARSED, () => { const n = hls.levels.length; $('#pqt').textContent = n > 1 ? 'تلقائي · ' + n : 'الجودة'; });
     hls.on(Hls.Events.ERROR, (_, d) => {
@@ -501,8 +525,8 @@ async function play(sid, epId) {
       failMsg();
     });
   };
-  if (isHls && !(IOS && nativeHls) && window.Hls && Hls.isSupported()) startHls(false);
-  else vid.src = url;                                        // الآيفون: HLS أصلي في Safari
+  if (isHls && !(IOS && nativeHls) && window.Hls && Hls.isSupported()) startHls(needsRef);   // Referer محفوظ: نبدأ عبر الوسيط مباشرة بدل محاولة فاشلة أولاً
+  else vid.src = needsRef ? viaP(url, e.ref) : url;          // الآيفون: HLS أصلي في Safari
   $('#pspdt').textContent = SPEEDS[speedI] + '×';
   const p0 = S.prog[s.id]; if (p0 && p0.ep === e.id && p0.pos > 5) vid.addEventListener('loadedmetadata', () => { vid.currentTime = p0.pos; }, { once: true });
   const pr = vid.play(); if (pr && pr.catch) pr.catch(() => {});
@@ -521,7 +545,7 @@ async function play(sid, epId) {
   vid.addEventListener('ended', () => step(1));
   vid.addEventListener('error', () => {
     if (hls) return;
-    if (!vTried && CONFIG.PROXY_URL && vid.src && !vid.src.startsWith(CONFIG.PROXY_URL) && url !== DECOY) { vTried = true; toast('نجرّب مساراً بديلاً…'); vid.src = viaP(url); vid.play().catch(() => {}); return; }
+    if (!vTried && CONFIG.PROXY_URL && vid.src && !vid.src.startsWith(CONFIG.PROXY_URL) && url !== DECOY) { vTried = true; toast('نجرّب مساراً بديلاً…'); vid.src = viaP(url, cur.e && cur.e.ref); vid.play().catch(() => {}); return; }
     toast('تعذّر تشغيل هذا الفيديو — المصدر يمنعه خارج التطبيق. جرّب من التطبيق');
   });
   seek.addEventListener('input', () => { seeking = true; $('#spg').style.width = (seek.value / 10) + '%'; $('#tpos').textContent = fmt(seek.value / 1000 * vid.duration); });
@@ -667,7 +691,10 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#pl
   }, 1200);
 })();
 
-loadData().then(() => { render(); loadViews(); }).catch(err => { $('#app').innerHTML = `<p class="empty">${esc(err.message)}<br><br><button class="btn" onclick="location.reload()">إعادة المحاولة</button></p>`; });
+loadData().then(() => {
+  if (SUS) { $('#app').innerHTML = '<p class="empty">تعذّر تحميل المحتوى، حدّث الصفحة من متصفح عادي.</p>'; return; }   // اشتباه أداة سحب: لا نعرض قائمة الأفلام/المسلسلات إطلاقاً
+  render(); loadViews();
+}).catch(err => { $('#app').innerHTML = `<p class="empty">${esc(err.message)}<br><br><button class="btn" onclick="location.reload()">إعادة المحاولة</button></p>`; });
 </script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(function(){});}</script>
 </body>
